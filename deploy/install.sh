@@ -2,7 +2,7 @@
 #
 # Sub2API Installation Script
 # Sub2API 安装脚本
-# Usage: curl -fsSL https://raw.githubusercontent.com/leavingnow/sub2api/v0.2.32/deploy/install.sh | bash
+# Usage: curl -fsSL https://raw.githubusercontent.com/leavingnow/sub2api/v0.2.33/deploy/install.sh | bash
 #
 
 set -e

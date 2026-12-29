@@ -39,6 +39,9 @@ type ChatCompletionsToResponsesOptions struct {
 	ReplayAnthropicThinking bool
 	// UseDeepSeekReasoningText replays history in the native DeepSeek Responses format.
 	UseDeepSeekReasoningText bool
+	// KeepHistoryReasoningAsText retains the legacy format when Responses is
+	// an intermediate representation for a Messages compatibility route.
+	KeepHistoryReasoningAsText bool
 }
 
 // ChatCompletionsToResponsesWithOptions is ChatCompletionsToResponses with opts applied.
@@ -53,7 +56,10 @@ func ChatCompletionsToResponsesForGemini(req *ChatCompletionsRequest) (*Response
 }
 
 func ChatCompletionsToResponsesForGeminiWithMinOutputTokens(req *ChatCompletionsRequest, minOutputTokens int) (*ResponsesRequest, error) {
-	return chatCompletionsToResponses(req, true, ChatCompletionsToResponsesOptions{MinOutputTokens: minOutputTokens})
+	return chatCompletionsToResponses(req, true, ChatCompletionsToResponsesOptions{
+		MinOutputTokens:            minOutputTokens,
+		KeepHistoryReasoningAsText: true,
+	})
 }
 
 func chatCompletionsToResponses(req *ChatCompletionsRequest, allowAudio bool, opts ChatCompletionsToResponsesOptions) (*ResponsesRequest, error) {
@@ -402,8 +408,16 @@ func chatAssistantToResponses(m ChatMessage, opts ChatCompletionsToResponsesOpti
 		items = anthropicReasoningDetailsToResponsesItems(m.ReasoningDetails)
 	}
 
-	content, contentReasoning := parseAssistantContent(m.Content)
+	content, contentReasoning := parseAssistantContent(m.Content, opts.KeepHistoryReasoningAsText)
 	reasoning := m.ReasoningContent
+	if opts.KeepHistoryReasoningAsText && reasoning != "" {
+		prefix := "<thinking>" + reasoning + "</thinking>"
+		if content != "" {
+			prefix += "\n"
+		}
+		content = prefix + content
+		reasoning = ""
+	}
 	if contentReasoning != "" {
 		if reasoning != "" {
 			reasoning += "\n"
@@ -481,7 +495,7 @@ func anthropicReasoningDetailsToResponsesItems(raw json.RawMessage) []ResponsesI
 }
 
 // parseAssistantContent splits assistant content into visible text and structured reasoning.
-func parseAssistantContent(raw json.RawMessage) (string, string) {
+func parseAssistantContent(raw json.RawMessage, keepReasoningAsText bool) (string, string) {
 	if len(raw) == 0 {
 		return "", ""
 	}
@@ -506,7 +520,11 @@ func parseAssistantContent(raw json.RawMessage) (string, string) {
 			if thinking, _ := part["thinking"].(string); thinking != "" {
 				text = thinking
 			}
-			reasoning.WriteString(text)
+			if keepReasoningAsText && text != "" {
+				visible.WriteString("<thinking>" + text + "</thinking>")
+			} else {
+				reasoning.WriteString(text)
+			}
 		default:
 			visible.WriteString(text)
 		}

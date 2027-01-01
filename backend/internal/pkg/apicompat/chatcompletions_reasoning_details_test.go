@@ -59,11 +59,14 @@ func TestChatReasoningDetailsIgnoredWithoutReplay(t *testing.T) {
 	require.NotContains(t, string(responsesReq.Input), anthropicThinkingEnvelopePrefix)
 	var items []ResponsesInputItem
 	require.NoError(t, json.Unmarshal(responsesReq.Input, &items))
-	require.Len(t, items, 1)
+	require.Len(t, items, 2)
+	require.Equal(t, "reasoning", items[0].Type)
+	require.Equal(t, []ResponsesSummary{{Type: "summary_text", Text: "summary"}}, items[0].Summary)
+	require.Equal(t, "message", items[1].Type)
 	var parts []ResponsesContentPart
-	require.NoError(t, json.Unmarshal(items[0].Content, &parts))
+	require.NoError(t, json.Unmarshal(items[1].Content, &parts))
 	require.Len(t, parts, 1)
-	require.Equal(t, "<thinking>summary</thinking>\nchecking", parts[0].Text)
+	require.Equal(t, "checking", parts[0].Text)
 }
 
 // A reasoning_details value of the wrong shape is ignored, as it was before the

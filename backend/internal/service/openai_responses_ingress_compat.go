@@ -164,7 +164,10 @@ func convertLegacyResponsesMessages(cfg *config.Config, body []byte, upstreamMod
 	if rejectsVisibleHistoryReasoning(upstreamModel) {
 		dropChatHistoryReasoning(chatRequest.Messages)
 	}
-	responsesRequest, err := chatCompletionsToResponses(cfg, &chatRequest)
+	responsesRequest, err := apicompat.ChatCompletionsToResponsesWithOptions(&chatRequest, apicompat.ChatCompletionsToResponsesOptions{
+		MinOutputTokens:            configuredMinOutputTokens(cfg),
+		KeepHistoryReasoningAsText: upstreamModel != "",
+	})
 	if err != nil {
 		return converted, fmt.Errorf("normalize legacy Responses messages: %w", err)
 	}

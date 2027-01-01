@@ -1393,6 +1393,27 @@ describe('EditAccountModal', () => {
     })
   })
 
+  it('disables DeepSeek thinking separation without changing the account protocol', async () => {
+    const account = buildAccount()
+    account.extra = {
+      deepseek_split_thinking: true,
+      openai_responses_mode: 'force_chat_completions'
+    }
+    updateAccountMock.mockReset()
+    checkMixedChannelRiskMock.mockReset()
+    checkMixedChannelRiskMock.mockResolvedValue({ has_risk: false })
+    updateAccountMock.mockResolvedValue(account)
+    const wrapper = mountModal(account)
+    const toggle = wrapper.get('[data-testid="deepseek-thinking-toggle"]')
+    expect(toggle.attributes('aria-checked')).toBe('true')
+    await toggle.trigger('click')
+    await wrapper.get('form#edit-account-form').trigger('submit.prevent')
+    const extra = updateAccountMock.mock.calls[0]?.[1]?.extra
+    expect(extra.openai_responses_mode).toBe('force_chat_completions')
+    expect(extra).not.toHaveProperty('deepseek_split_thinking')
+    wrapper.unmount()
+  })
+
   it('submits OpenAI APIKey Responses support override mode', async () => {
     const account = buildAccount()
     account.extra = {

@@ -294,6 +294,7 @@ func (s *OpenAIGatewayService) forwardAsRawChatCompletionsWithStartTime(
 	}
 
 	// 8. Forward response
+	configureDeepSeekThinking(c, account, upstreamModel, body)
 	var result *OpenAIForwardResult
 	var forwardErr error
 	if clientStream {
@@ -360,8 +361,9 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	// 启用时由行泵 goroutine 读上游，flush 改在本 goroutine 的读循环里做，
 	// 不能再挂在上游 Read 上（否则与写客户端并发）。
 	streamInterval := anthropicNativeStreamInterval(s.cfg)
+	splitter := deepSeekThinkingStream{active: deepSeekThinkingEnabled(c, account)}
 	var upstreamBody io.Reader = &flushBeforeUpstreamRead{r: resp.Body, flush: flushToClient}
-	if streamInterval > 0 {
+	if streamInterval > 0 || splitter.active {
 		upstreamBody = resp.Body
 	}
 	scanner := s.newUpstreamSSEScanner(upstreamBody)
@@ -369,10 +371,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 	refusalDetector := newOpenAIChatSilentRefusalDetector(requestBodyLen)
 	var terminal openAIRawStreamTerminalState
 
-	writeLine := func(line string) {
+	splitter.emit = func(line string) {
 		if clientDisconnected {
 			return
 		}
+		flushPending = true
 		if !clientOutputStarted && !refusalDetector.ShouldReleaseClientOutput() {
 			pendingLines = append(pendingLines, line)
 			return
@@ -423,13 +426,11 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		line = stripEmptyChatToolCallIdentityFromSSELine(line)
 
 		line = s.replaceModelInSSELine(line, upstreamModel, originalModel)
-		writeLine(line)
-		// 不逐行 flush：scanner 下次向上游读取前统一 flush（见 flushBeforeUpstreamRead）。
-		flushPending = true
+		splitter.write(line)
 	}
 
 	var scanErr error
-	if streamInterval <= 0 {
+	if streamInterval <= 0 && !splitter.active {
 		for scanner.Scan() {
 			handleLine(scanner.Text())
 		}
@@ -438,7 +439,12 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
 		defer pump.stop()
 		for {
-			line, rerr := pump.next()
+			line, rerr := pump.nextOrWakeup(nil, splitter.deadline)
+			if rerr == errLinePumpWakeup {
+				splitter.flush()
+				flushToClient()
+				continue
+			}
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) {
 					scanErr = rerr
@@ -452,6 +458,7 @@ func (s *OpenAIGatewayService) streamRawChatCompletions(
 			}
 		}
 	}
+	splitter.flush()
 	flushToClient()
 
 	if errors.Is(scanErr, errAnthropicNativeStreamIdle) {
@@ -632,6 +639,9 @@ func (s *OpenAIGatewayService) bufferRawChatCompletions(
 		return nil, newGrokMissingUsageFailoverError(c, account, upstreamRequestID)
 	}
 	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
+	if deepSeekThinkingEnabled(c, account) {
+		respBody = splitDeepSeekThinkingResponse(respBody)
+	}
 	respBody = s.replaceModelInResponseBody(respBody, upstreamModel, originalModel)
 
 	if s.responseHeaderFilter != nil {

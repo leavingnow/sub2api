@@ -837,6 +837,8 @@ export default {
         apiKeyResponsesWebsocketsV2Desc:
           '仅对 OpenAI API Key 生效。开启后该账号才允许使用 OpenAI WebSocket Mode 协议。',
         responsesWebsocketsV2PassthroughHint: '当前已开启自动透传：仅影响 HTTP 透传链路，不影响 WS mode。',
+        splitDeepSeekThinking: '分离 DeepSeek 思考标签',
+        splitDeepSeekThinkingHint: '仅在上游把思考写进正文时开启。将 DeepSeek 文本回复开头成对的 thinking 标签内容移到思考字段。以标签示例开头的回答可能被误判。',
         responsesMode: 'Responses API 支持',
         responsesModeDesc:
           '仅对 OpenAI API Key 的文本转发链路生效。自动跟随探测结果，强制模式会覆盖自动探测。',

@@ -2257,6 +2257,11 @@
         </div>
       </div>
 
+      <DeepSeekThinkingToggle
+        v-if="account?.type === 'apikey' && (account.platform === 'openai' || account.platform === 'deepseek')"
+        v-model="splitDeepSeekThinking"
+      />
+
       <!-- OpenAI APIKey Responses API support mode -->
       <div
         v-if="account?.platform === 'openai' && account?.type === 'apikey'"
@@ -3669,6 +3674,7 @@ import {
   normalizeExplicitCacheUpstreamMaxTTL
 } from '@/utils/geminiExplicitCache'
 import OpenCodeGoProtocolRulesEditor from '@/components/account/OpenCodeGoProtocolRulesEditor.vue'
+import DeepSeekThinkingToggle from '@/components/account/DeepSeekThinkingToggle.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import OllamaCloudUsageSettings from '@/components/account/OllamaCloudUsageSettings.vue'
 import {
@@ -4435,6 +4441,7 @@ const ignoreDefaultTierDowngrade = computed<boolean>(() =>
 const editPlanType = ref<string>('')
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
+const splitDeepSeekThinking = ref(false)
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -5002,6 +5009,7 @@ const syncFormFromAccount = (newAccount: Account | null) => {
   mixedScheduling.value = false
   allowOverages.value = false
 	const extra = newAccount.extra as Record<string, unknown> | undefined
+  splitDeepSeekThinking.value = extra?.deepseek_split_thinking === true
 	mixedScheduling.value = extra?.mixed_scheduling === true
 	allowOverages.value = extra?.allow_overages === true
 	upstreamRequestIdHeader.value = readUpstreamRequestIdHeader(extra)
@@ -6870,6 +6878,13 @@ const handleSubmit = async () => {
       // 上游倍率自动探测对全部 API-key 平台开放（sub2api 上游即可应答），
       // Bedrock 凭证无静态 Key 不参与。
       if (props.account.type === 'apikey') {
+        if (props.account.platform === 'openai' || props.account.platform === 'deepseek') {
+          if (splitDeepSeekThinking.value) {
+            newExtra.deepseek_split_thinking = true
+          } else {
+            delete newExtra.deepseek_split_thinking
+          }
+        }
         delete newExtra.upstream_billing_probe_enabled
         delete newExtra.upstream_billing_rate_sync_enabled
         delete newExtra.upstream_billing_group_sync_enabled

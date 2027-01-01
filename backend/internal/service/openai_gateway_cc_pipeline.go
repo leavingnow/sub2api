@@ -331,22 +331,22 @@ func (s *OpenAIGatewayService) scanCCStream(
 	var st ccStreamScanState
 
 	scanner := s.newUpstreamSSEScanner(resp.Body)
-	// handleLine 处理一行上游 SSE；返回 true 表示读到 [DONE] 哨兵，停止读取。
-	handleLine := func(line string) bool {
+	splitter := deepSeekThinkingStream{active: deepSeekThinkingEnabled(c, account)}
+	splitter.emit = func(line string) {
 		// Ollama Cloud DeepSeek 出站：在解析成 chunk 之前把 reasoning/thinking 归一化
 		// 成 reasoning_content，让协议转换器看到与官方 DeepSeek 完全一致的形态。
 		line = applyRawChatCompletionsReasoningCompatSSELine(account, upstreamModel, line)
 		payload, ok := extractOpenAISSEDataLine(line)
 		if !ok {
-			return false
+			return
 		}
 		payload = strings.TrimSpace(payload)
 		if payload == "" {
-			return false
+			return
 		}
 		if payload == "[DONE]" {
 			st.SawDone = true
-			return true
+			return
 		}
 		// 观察上游 CC chunk 回显的 model / service_tier（计费以回显为准）。
 		// CC chunk 无 type 字段，按 untyped payload 观察（上游约束：只有终止
@@ -366,22 +366,22 @@ func (s *OpenAIGatewayService) scanCCStream(
 				zap.Error(err),
 				zap.String("request_id", requestID),
 			)
-			return false
+			return
 		}
 		if st.FirstTokenMs == nil && !isOpenAIChatUsageOnlyStreamChunk(payload) && chatChunkStartsResponsesOutput(&chunk) {
 			ms := int(time.Since(startTime).Milliseconds())
 			st.FirstTokenMs = &ms
 		}
 		emit(&chunk)
-		return false
 	}
 
 	// 读间隔上限：上游返回 200 后挂住 SSE（不发数据也不断连）时结束读取，
 	// 与原生 Responses / Chat 流路径共用 gateway.stream_data_interval_timeout。
 	streamInterval := anthropicNativeStreamInterval(s.cfg)
-	if streamInterval <= 0 {
+	if streamInterval <= 0 && !splitter.active {
 		for scanner.Scan() {
-			if handleLine(scanner.Text()) {
+			splitter.emit(scanner.Text())
+			if st.SawDone {
 				break
 			}
 		}
@@ -390,18 +390,24 @@ func (s *OpenAIGatewayService) scanCCStream(
 		pump := newAnthropicNativeLinePump(scanner, streamInterval, s.cfg)
 		defer pump.stop()
 		for {
-			line, rerr := pump.next()
+			line, rerr := pump.nextOrWakeup(nil, splitter.deadline)
+			if rerr == errLinePumpWakeup {
+				splitter.flush()
+				continue
+			}
 			if rerr != nil {
 				if !errors.Is(rerr, io.EOF) {
 					st.Err = rerr
 				}
 				break
 			}
-			if handleLine(line) {
+			splitter.write(line)
+			if st.SawDone {
 				break
 			}
 		}
 	}
+	splitter.flush()
 
 	if errors.Is(st.Err, errAnthropicNativeStreamIdle) {
 		// 关闭上游连接，解除泵 goroutine 阻塞的读并归还连接池位。
@@ -455,6 +461,9 @@ func (s *OpenAIGatewayService) readCCUpstreamJSONResponse(
 	// reasoning/thinking 归一化成 reasoning_content，让协议转换器看到与官方
 	// DeepSeek 完全一致的形态。
 	respBody = applyRawChatCompletionsReasoningCompatResponse(account, upstreamModel, respBody)
+	if deepSeekThinkingEnabled(c, account) {
+		respBody = splitDeepSeekThinkingResponse(respBody)
+	}
 
 	var ccResp apicompat.ChatCompletionsResponse
 	if err := json.Unmarshal(respBody, &ccResp); err != nil {

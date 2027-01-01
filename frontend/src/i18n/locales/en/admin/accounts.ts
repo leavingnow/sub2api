@@ -712,6 +712,8 @@ export default {
           'Only applies to OpenAI API Key. This account can use OpenAI WebSocket Mode only when enabled.',
         responsesWebsocketsV2PassthroughHint:
           'Automatic passthrough is currently enabled: it only affects HTTP passthrough and does not disable WS mode.',
+        splitDeepSeekThinking: 'Separate DeepSeek thinking tags',
+        splitDeepSeekThinkingHint: 'Enable only for upstreams that mix reasoning into answers. Moves text between paired thinking tags at the start of a DeepSeek reply to the reasoning field. Literal tag examples may be misclassified.',
         responsesMode: 'Responses API support',
         responsesModeDesc:
           'Only applies to the OpenAI API Key text forwarding path. Auto follows probe results; force modes override probing.',

@@ -521,12 +521,12 @@ func parseAssistantContent(raw json.RawMessage, keepReasoningAsText bool) (strin
 				text = thinking
 			}
 			if keepReasoningAsText && text != "" {
-				visible.WriteString("<thinking>" + text + "</thinking>")
+				_, _ = visible.WriteString("<thinking>" + text + "</thinking>")
 			} else {
-				reasoning.WriteString(text)
+				_, _ = reasoning.WriteString(text)
 			}
 		default:
-			visible.WriteString(text)
+			_, _ = visible.WriteString(text)
 		}
 	}
 	return visible.String(), reasoning.String()

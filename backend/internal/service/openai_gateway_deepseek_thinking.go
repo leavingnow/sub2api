@@ -61,7 +61,7 @@ func isPlainThinkingRequest(body []byte) bool {
 }
 
 func hasThinkingConflict(value gjson.Result) bool {
-	return value.Type != gjson.Null && value.String() != "" && !(value.IsArray() && value.Get("#").Int() == 0)
+	return value.Type != gjson.Null && value.String() != "" && (!value.IsArray() || value.Get("#").Int() > 0)
 }
 
 // Check the wire fields before decoding into a narrower protocol struct.
@@ -196,7 +196,7 @@ func (s *deepSeekThinkingStream) write(line string) {
 	}
 	s.pending = append(s.pending, line)
 	s.wireBytes += len(line)
-	s.text.WriteString(part)
+	_, _ = s.text.WriteString(part)
 	text := strings.TrimLeft(s.text.String(), " \t\r\n")
 	if !strings.HasPrefix(text, thinkingOpen) && !strings.HasPrefix(thinkingOpen, text) {
 		s.flush()

@@ -61,7 +61,10 @@ func (s *OpenAIGatewayService) forwardChatCompletionsViaNativeAnthropic(
 	clientStream := ccReq.Stream
 
 	// 2. Convert CC → Responses → Anthropic (chained conversion)
-	responsesReq, err := chatCompletionsToResponses(s.cfg, &ccReq)
+	responsesReq, err := apicompat.ChatCompletionsToResponsesWithOptions(&ccReq, apicompat.ChatCompletionsToResponsesOptions{
+		MinOutputTokens:            configuredMinOutputTokens(s.cfg),
+		KeepHistoryReasoningAsText: true,
+	})
 	if err != nil {
 		if !writeChatInputAudioValidationError(c, err) {
 			writeChatCompletionsError(c, http.StatusBadRequest, "invalid_request_error", "Failed to convert request")

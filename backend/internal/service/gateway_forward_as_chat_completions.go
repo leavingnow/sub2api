@@ -71,8 +71,9 @@ func (s *GatewayService) ForwardAsChatCompletions(
 		dropChatHistoryReasoning(ccReq.Messages)
 	}
 	responsesReq, err := apicompat.ChatCompletionsToResponsesWithOptions(&ccReq, apicompat.ChatCompletionsToResponsesOptions{
-		MinOutputTokens:         configuredMinOutputTokens(s.cfg),
-		ReplayAnthropicThinking: chatReplaysAnthropicThinking(mappedModel),
+		MinOutputTokens:            configuredMinOutputTokens(s.cfg),
+		ReplayAnthropicThinking:    chatReplaysAnthropicThinking(mappedModel),
+		KeepHistoryReasoningAsText: true,
 	})
 	if err != nil {
 		writeChatInputAudioValidationError(c, err)

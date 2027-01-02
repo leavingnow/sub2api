@@ -170,7 +170,7 @@ func TestHandleCCStreamingFromAnthropic_ReasoningDetails(t *testing.T) {
 
 // Conversation history shared with an OpenAI-family model must not carry the
 // Anthropic envelope as encrypted_content to that upstream.
-func TestChatReasoningDetails_NonAnthropicPathKeepsLegacyConversion(t *testing.T) {
+func TestChatReasoningDetails_NonAnthropicPathKeepsReasoningSeparate(t *testing.T) {
 	body := []byte(`{"model":"gpt-5.1","messages":[
 		{"role":"user","content":"look it up"},
 		{"role":"assistant","content":"checking","reasoning_content":"summary",
@@ -182,8 +182,11 @@ func TestChatReasoningDetails_NonAnthropicPathKeepsLegacyConversion(t *testing.T
 	require.NoError(t, err)
 
 	require.NotContains(t, string(input), "anthropic-thinking-v1:", "input: %s", input)
-	require.Len(t, gjson.ParseBytes(input).Array(), 2, "input: %s", input)
-	require.Equal(t, "<thinking>summary</thinking>\nchecking", gjson.GetBytes(input, "1.content.0.text").String())
+	require.Len(t, gjson.ParseBytes(input).Array(), 3, "input: %s", input)
+	require.Equal(t, "reasoning", gjson.GetBytes(input, "1.type").String())
+	require.Equal(t, "summary_text", gjson.GetBytes(input, "1.summary.0.type").String())
+	require.Equal(t, "summary", gjson.GetBytes(input, "1.summary.0.text").String())
+	require.Equal(t, "checking", gjson.GetBytes(input, "2.content.0.text").String())
 }
 
 func TestChatReasoningDetails_RoundTripRestoresUpstreamThinkingBlocks(t *testing.T) {

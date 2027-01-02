@@ -244,6 +244,27 @@ describe('CreateAccountModal OpenAI long-context billing', () => {
     wrapper.unmount()
   })
 
+  it('enables DeepSeek thinking separation only for the selected API key account', async () => {
+    const wrapper = mountModal()
+    const selector = '[data-testid="deepseek-thinking-toggle"]'
+    await selectButtonByText(wrapper, 'OpenAI')
+    expect(wrapper.find(selector).exists()).toBe(false)
+    await selectButtonByText(wrapper, 'API Key')
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('false')
+    await wrapper.get(selector).trigger('click')
+    await selectButtonByText(wrapper, 'DeepSeek')
+    expect(wrapper.get(selector).attributes('aria-checked')).toBe('false')
+    await wrapper.get(selector).trigger('click')
+    await wrapper.get('[data-tour="account-form-name"]').setValue('DeepSeek relay')
+    await wrapper.get('form input[type="password"]').setValue('synthetic-key')
+    await wrapper.get('#create-account-form').trigger('submit.prevent')
+    await flushPromises()
+    expect(createAccountMock.mock.calls[0]?.[0]).toMatchObject({
+      platform: 'deepseek', extra: { deepseek_split_thinking: true }
+    })
+    wrapper.unmount()
+  })
+
   it('creates an API key account with group sync only after opt-in', async () => {
     const wrapper = mountModal()
     await selectButtonByText(wrapper, 'OpenAI')

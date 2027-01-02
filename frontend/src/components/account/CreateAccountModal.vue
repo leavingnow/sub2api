@@ -3880,6 +3880,11 @@
         </div>
       </div>
 
+      <DeepSeekThinkingToggle
+        v-if="accountCategory === 'apikey' && (form.platform === 'openai' || form.platform === 'deepseek')"
+        v-model="splitDeepSeekThinking"
+      />
+
       <!-- OpenAI APIKey Responses API support mode -->
       <div
         v-if="form.platform === 'openai' && accountCategory === 'apikey'"
@@ -4468,6 +4473,7 @@ import GrokBaseUrlPresets from '@/components/account/GrokBaseUrlPresets.vue'
 import CnBaseUrlPresets from '@/components/account/CnBaseUrlPresets.vue'
 import { applyExplicitCacheUpstreamCredentials, isOfficialGeminiBaseUrl } from '@/utils/geminiExplicitCache'
 import OpenCodeGoProtocolRulesEditor from '@/components/account/OpenCodeGoProtocolRulesEditor.vue'
+import DeepSeekThinkingToggle from '@/components/account/DeepSeekThinkingToggle.vue'
 import HeaderOverrideEditor from '@/components/account/HeaderOverrideEditor.vue'
 import { allSelectedGroupsEnableLongContextPricing } from '@/components/account/longContextBilling'
 import {
@@ -5101,6 +5107,7 @@ const ignoreDefaultTierDowngrade = computed<boolean>(() =>
 const openAILongContextBillingTouched = ref(false)
 const openAICompactMode = ref<OpenAICompactMode>('auto')
 const openAIResponsesMode = ref<OpenAIResponsesMode>('auto')
+const splitDeepSeekThinking = ref(false)
 // Images 非流式响应缺 b64_json 时由网关下载 url 回填（仅 OpenAI API Key）。
 const openAIImagesUrlToB64JsonEnabled = ref(false)
 const openAIImageSizeTiers = ref<OpenAIImageSizeTier[]>([...OPENAI_IMAGE_SIZE_TIERS])
@@ -5668,6 +5675,7 @@ watch(
 watch(
   [accountCategory, () => form.platform],
   ([category, platform]) => {
+    splitDeepSeekThinking.value = false
     if (platform === 'openai' && category !== 'oauth-based') {
       codexCLIOnlyEnabled.value = false
       codexCLIOnlyAppServerEnabled.value = false
@@ -6113,6 +6121,7 @@ const resetForm = () => {
   openAIIgnoreDefaultServiceTierDowngradeEnabled.value = false
   openAICompactMode.value = 'auto'
   openAIResponsesMode.value = 'auto'
+  splitDeepSeekThinking.value = false
   openAIEndpointCapabilities.value = ['chat_completions', 'embeddings']
   openaiOAuthResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
   openaiAPIKeyResponsesWebSocketV2Mode.value = OPENAI_WS_MODE_OFF
@@ -6709,7 +6718,10 @@ const handleSubmit = async () => {
   }
 
   form.credentials = credentials
-  const extra = buildAnthropicExtra(buildOpenAIExtra())
+  let extra = buildAnthropicExtra(buildOpenAIExtra())
+  if (splitDeepSeekThinking.value && (form.platform === 'openai' || form.platform === 'deepseek')) {
+    extra = { ...extra, deepseek_split_thinking: true }
+  }
 
   await doCreateAccount({
     ...form,

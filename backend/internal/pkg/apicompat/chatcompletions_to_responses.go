@@ -37,6 +37,11 @@ type ChatCompletionsToResponsesOptions struct {
 	// ReplayAnthropicThinking replays anthropic-claude-v1 reasoning_details as
 	// signed thinking envelopes, which only ResponsesToAnthropicRequest decodes.
 	ReplayAnthropicThinking bool
+	// UseDeepSeekReasoningText replays history in the native DeepSeek Responses format.
+	UseDeepSeekReasoningText bool
+	// KeepHistoryReasoningAsText retains the legacy format when Responses is
+	// an intermediate representation for a Messages compatibility route.
+	KeepHistoryReasoningAsText bool
 }
 
 // ChatCompletionsToResponsesWithOptions is ChatCompletionsToResponses with opts applied.
@@ -51,7 +56,10 @@ func ChatCompletionsToResponsesForGemini(req *ChatCompletionsRequest) (*Response
 }
 
 func ChatCompletionsToResponsesForGeminiWithMinOutputTokens(req *ChatCompletionsRequest, minOutputTokens int) (*ResponsesRequest, error) {
-	return chatCompletionsToResponses(req, true, ChatCompletionsToResponsesOptions{MinOutputTokens: minOutputTokens})
+	return chatCompletionsToResponses(req, true, ChatCompletionsToResponsesOptions{
+		MinOutputTokens:            minOutputTokens,
+		KeepHistoryReasoningAsText: true,
+	})
 }
 
 func chatCompletionsToResponses(req *ChatCompletionsRequest, allowAudio bool, opts ChatCompletionsToResponsesOptions) (*ResponsesRequest, error) {
@@ -133,7 +141,7 @@ func chatCompletionsToResponses(req *ChatCompletionsRequest, allowAudio bool, op
 	if err := openai.ValidateGPT61ReasoningEffort(req.Model, req.ReasoningEffort); err != nil {
 		return nil, err
 	}
-	input, messageInputIndexes, err := convertChatMessagesToResponsesInputWithIndexes(req.Messages, opts.ReplayAnthropicThinking)
+	input, messageInputIndexes, err := convertChatMessagesToResponsesInputWithIndexes(req.Messages, opts)
 	if err != nil {
 		return nil, err
 	}
@@ -229,7 +237,7 @@ func chatCompletionsToResponses(req *ChatCompletionsRequest, allowAudio bool, op
 	return out, nil
 }
 
-func convertChatMessagesToResponsesInputWithIndexes(msgs []ChatMessage, replayAnthropicThinking bool) ([]ResponsesInputItem, []int, error) {
+func convertChatMessagesToResponsesInputWithIndexes(msgs []ChatMessage, opts ChatCompletionsToResponsesOptions) ([]ResponsesInputItem, []int, error) {
 	var out []ResponsesInputItem
 	messageInputIndexes := make([]int, len(msgs))
 	legacyIDs := legacyFunctionCallIDs{msgs: msgs}
@@ -245,7 +253,7 @@ func convertChatMessagesToResponsesInputWithIndexes(msgs []ChatMessage, replayAn
 		case m.Role == "function" && m.ToolCallID == "":
 			m.ToolCallID = legacyIDs.claim(m.Name)
 		}
-		items, err := chatMessageToResponsesItems(m, replayAnthropicThinking)
+		items, err := chatMessageToResponsesItems(m, opts)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -347,14 +355,14 @@ func (ids *legacyFunctionCallIDs) claim(name string) string {
 
 // chatMessageToResponsesItems converts a single ChatMessage into one or more
 // ResponsesInputItem values.
-func chatMessageToResponsesItems(m ChatMessage, replayAnthropicThinking bool) ([]ResponsesInputItem, error) {
+func chatMessageToResponsesItems(m ChatMessage, opts ChatCompletionsToResponsesOptions) ([]ResponsesInputItem, error) {
 	switch m.Role {
 	case "system", "developer":
 		return chatSystemToResponses(m)
 	case "user":
 		return chatUserToResponses(m)
 	case "assistant":
-		return chatAssistantToResponses(m, replayAnthropicThinking)
+		return chatAssistantToResponses(m, opts)
 	case "tool":
 		return chatToolToResponses(m)
 	case "function":
@@ -393,33 +401,41 @@ func chatUserToResponses(m ChatMessage) ([]ResponsesInputItem, error) {
 	return []ResponsesInputItem{{Type: "message", Role: "user", Content: content}}, nil
 }
 
-// chatAssistantToResponses converts an assistant message. If there is both
-// text content and tool_calls, the text is emitted as an assistant message
-// first, then each tool_call becomes a function_call item. If the content is
-// empty/nil and there are tool_calls, only function_call items are emitted.
-func chatAssistantToResponses(m ChatMessage, replayAnthropicThinking bool) ([]ResponsesInputItem, error) {
+// chatAssistantToResponses emits reasoning, visible text, then tool calls.
+func chatAssistantToResponses(m ChatMessage, opts ChatCompletionsToResponsesOptions) ([]ResponsesInputItem, error) {
 	var items []ResponsesInputItem
-	if replayAnthropicThinking {
+	if opts.ReplayAnthropicThinking {
 		items = anthropicReasoningDetailsToResponsesItems(m.ReasoningDetails)
 	}
-	content := ""
 
-	if m.ReasoningContent != "" {
-		content = "<thinking>" + m.ReasoningContent + "</thinking>"
+	content, contentReasoning := parseAssistantContent(m.Content, opts.KeepHistoryReasoningAsText)
+	reasoning := m.ReasoningContent
+	if opts.KeepHistoryReasoningAsText && reasoning != "" {
+		prefix := "<thinking>" + reasoning + "</thinking>"
+		if content != "" {
+			prefix += "\n"
+		}
+		content = prefix + content
+		reasoning = ""
 	}
-
-	// Emit assistant message with output_text if content is non-empty.
-	if len(m.Content) > 0 {
-		s, err := parseAssistantContent(m.Content)
-		if err != nil {
-			return nil, err
+	if contentReasoning != "" {
+		if reasoning != "" {
+			reasoning += "\n"
 		}
-		if s != "" {
-			if content != "" {
-				content += "\n"
+		reasoning += contentReasoning
+	}
+	if reasoning != "" {
+		item := ResponsesInputItem{Type: "reasoning"}
+		if opts.UseDeepSeekReasoningText {
+			parts, err := json.Marshal([]ResponsesContentPart{{Type: "reasoning_text", Text: reasoning}})
+			if err != nil {
+				return nil, err
 			}
-			content += s
+			item.Content = parts
+		} else {
+			item.Summary = []ResponsesSummary{{Type: "summary_text", Text: reasoning}}
 		}
+		items = append(items, item)
 	}
 
 	if content != "" {
@@ -431,7 +447,6 @@ func chatAssistantToResponses(m ChatMessage, replayAnthropicThinking bool) ([]Re
 		items = append(items, ResponsesInputItem{Type: "message", Role: "assistant", Content: partsJSON})
 	}
 
-	// Emit one function_call item per tool_call.
 	for _, tc := range m.ToolCalls {
 		args := tc.Function.Arguments
 		if args == "" {
@@ -444,7 +459,6 @@ func chatAssistantToResponses(m ChatMessage, replayAnthropicThinking bool) ([]Re
 			Arguments: args,
 		})
 	}
-
 	return items, nil
 }
 
@@ -480,74 +494,42 @@ func anthropicReasoningDetailsToResponsesItems(raw json.RawMessage) []ResponsesI
 	return items
 }
 
-// parseAssistantContent returns assistant content as plain text.
-//
-// Supported formats:
-// - JSON string
-// - JSON array of typed parts (e.g. [{"type":"text","text":"..."}])
-//
-// For structured thinking/reasoning parts, it preserves semantics by wrapping
-// the text in explicit tags so downstream can still distinguish it from normal text.
-func parseAssistantContent(raw json.RawMessage) (string, error) {
+// parseAssistantContent splits assistant content into visible text and structured reasoning.
+func parseAssistantContent(raw json.RawMessage, keepReasoningAsText bool) (string, string) {
 	if len(raw) == 0 {
-		return "", nil
+		return "", ""
 	}
 
-	var s string
-	if err := json.Unmarshal(raw, &s); err == nil {
-		return s, nil
+	var text string
+	if err := json.Unmarshal(raw, &text); err == nil {
+		return text, ""
 	}
 
 	var parts []map[string]any
 	if err := json.Unmarshal(raw, &parts); err != nil {
-		// Keep compatibility with prior behavior: unsupported assistant content
-		// formats are ignored instead of failing the whole request conversion.
-		return "", nil
+		// Unsupported assistant content has historically been ignored.
+		return "", ""
 	}
 
-	var b strings.Builder
-	write := func(v string) error {
-		_, err := b.WriteString(v)
-		return err
-	}
-	for _, p := range parts {
-		typ, _ := p["type"].(string)
-		text, _ := p["text"].(string)
-		thinking, _ := p["thinking"].(string)
-
+	var visible, reasoning strings.Builder
+	for _, part := range parts {
+		typ, _ := part["type"].(string)
+		text, _ := part["text"].(string)
 		switch typ {
 		case "thinking", "reasoning":
-			if thinking != "" {
-				if err := write("<thinking>"); err != nil {
-					return "", err
-				}
-				if err := write(thinking); err != nil {
-					return "", err
-				}
-				if err := write("</thinking>"); err != nil {
-					return "", err
-				}
-			} else if text != "" {
-				if err := write("<thinking>"); err != nil {
-					return "", err
-				}
-				if err := write(text); err != nil {
-					return "", err
-				}
-				if err := write("</thinking>"); err != nil {
-					return "", err
-				}
+			if thinking, _ := part["thinking"].(string); thinking != "" {
+				text = thinking
+			}
+			if keepReasoningAsText && text != "" {
+				_, _ = visible.WriteString("<thinking>" + text + "</thinking>")
+			} else {
+				_, _ = reasoning.WriteString(text)
 			}
 		default:
-			if text != "" {
-				if err := write(text); err != nil {
-					return "", err
-				}
-			}
+			_, _ = visible.WriteString(text)
 		}
 	}
-
-	return b.String(), nil
+	return visible.String(), reasoning.String()
 }
 
 // chatToolToResponses converts a tool result message (role=tool) into a
